@@ -1,4 +1,4 @@
-//! ICC / IPTC tests against the real cjxl/djxl (skipped when they're missing).
+//! ICC / IPTC / repair tests against the real cjxl/djxl (skipped when they're missing).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -318,6 +318,155 @@ fn jpeg_icc_and_iptc_through_convert() {
     s.output.keep_icc = false;
     let (jxl, _note, _warn) = convert_with(&s, "a.jpg", &jpg);
     assert_ne!(orig_icc(&djxl, &dir, &jxl, "t3"), icc);
+    if std::env::var_os("JXLTOOL_KEEP_TEST").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------- jxl-repair
+
+fn set_mtime(p: &Path, t: std::time::SystemTime) {
+    jxl_tool::meta::apply_times(p, &jxl_tool::meta::Times { modified: Some(t), accessed: Some(t), created: None }).unwrap();
+}
+
+fn has_brob(jxl: &[u8]) -> bool {
+    jxlfile::container::parse(jxl).unwrap().boxes().iter().any(|b| &b.ty == b"brob")
+}
+
+#[test]
+fn repair_fixes_in_place_and_keeps_dates() {
+    let (Some(cjxl), Some(djxl)) = (tool("cjxl"), tool("djxl")) else {
+        eprintln!("cjxl/djxl missing; skipped");
+        return;
+    };
+    let dir = workdir("repair");
+    let icc = test_profile(false);
+    let city = iim(&[(2, 0, "\0\x04"), (2, 90, "Kyoto")]);
+    let exif = exif_artist("Some One");
+    // Old-style outputs: compressed boxes, lossy files with cjxl's built-in color space.
+    let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"4\"/></rdf:RDF></x:xmpmeta>";
+    let a_jpg = jpeg_with(Some(&icc), Some(&city), Some(packet), Some(&exif));
+    let b_jpg = jpeg_with(None, None, None, Some(&exif));
+    let lossy = ["-", "-", "-j", "0", "-d", "1", "-e", "3", "--compress_boxes=1"];
+    let a_jxl = run(&cjxl, &lossy, &a_jpg);
+    let b_jxl = run(&cjxl, &["-", "-", "--compress_boxes=1"], &b_jpg);
+    assert!(has_brob(&a_jxl) && has_brob(&b_jxl));
+    std::fs::write(dir.join("a.jpg"), &a_jpg).unwrap();
+    std::fs::write(dir.join("a.jxl"), &a_jxl).unwrap();
+    std::fs::write(dir.join("b.jpg"), &b_jpg).unwrap();
+    std::fs::write(dir.join("b.jxl"), &b_jxl).unwrap();
+    // An archive extracted with its single top folder as the output folder ("smart root").
+    {
+        let f = std::fs::File::create(dir.join("pack.zip")).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let o: zip::write::SimpleFileOptions = Default::default();
+        z.start_file("Pics/p1.jpg", o).unwrap();
+        z.write_all(&a_jpg).unwrap();
+        z.finish().unwrap();
+    }
+    std::fs::create_dir_all(dir.join("Pics")).unwrap();
+    std::fs::write(dir.join("Pics").join("p1.jxl"), &a_jxl).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for p in [dir.join("a.jxl"), dir.join("b.jxl"), dir.join("Pics").join("p1.jxl"), dir.join("Pics"), dir.clone()] {
+        set_mtime(&p, old);
+    }
+    let o = jxl_tool::repair::Options {
+        dry_run: false,
+        keep_icc: true,
+        iptc_to_xmp: true,
+        archives: true,
+        sources: None,
+        passwords: std::sync::Arc::new(jxl_tool::passwords::PasswordCtx::new(&[], &[])),
+        zip_encoding: "auto".into(),
+        bsdtar: None,
+    };
+    let mut events = Vec::new();
+    let s = jxl_tool::repair::run(&[dir.clone()], &o, &mut |e| events.push(format!("{e:?}")));
+    assert_eq!((s.checked, s.fixed, s.errors), (3, 3, 0), "{events:#?}");
+    assert_eq!((s.plain_boxes, s.xmp, s.icc, s.iptc), (3, 2, 2, 2), "{events:#?}");
+
+    let a = std::fs::read(dir.join("a.jxl")).unwrap();
+    assert!(!has_brob(&a));
+    let f = jxlfile::container::parse(&a).unwrap();
+    assert!(f.boxes().iter().any(|b| &b.ty == b"Exif"));
+    let x = String::from_utf8(jxlfile::xmp(&f).unwrap()).unwrap();
+    assert!(x.contains("xmp:Rating=\"4\""), "{x}");
+    assert_eq!(jxl_tool::iptc::from_xmp(&x).unwrap(), city);
+    assert_eq!(orig_icc(&djxl, &workdir("repair-out"), &a, "a"), icc);
+    let p1 = std::fs::read(dir.join("Pics").join("p1.jxl")).unwrap();
+    assert_eq!(orig_icc(&djxl, &workdir("repair-out2"), &p1, "p1"), icc);
+    // The JPEG transcode still rebuilds the exact JPEG.
+    let b = std::fs::read(dir.join("b.jxl")).unwrap();
+    assert!(!has_brob(&b));
+    assert_eq!(djxl_jpeg(&djxl, &b), b_jpg);
+    // Dates untouched: files and folders.
+    for p in [dir.join("a.jxl"), dir.join("b.jxl"), dir.join("Pics").join("p1.jxl"), dir.join("Pics"), dir.clone()] {
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), old, "{}", p.display());
+    }
+    assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with('~')));
+
+    // A second run has nothing left to do.
+    let s2 = jxl_tool::repair::run(&[dir.clone()], &o, &mut |_| {});
+    assert_eq!((s2.checked, s2.fixed, s2.errors), (3, 0, 0));
+    if std::env::var_os("JXLTOOL_KEEP_TEST").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn repair_finds_originals_under_sources() {
+    let (Some(cjxl), Some(djxl)) = (tool("cjxl"), tool("djxl")) else {
+        eprintln!("cjxl/djxl missing; skipped");
+        return;
+    };
+    let dir = workdir("repair-sources");
+    let (src, out) = (dir.join("src"), dir.join("out"));
+    let icc = test_profile(false);
+    let city = iim(&[(2, 0, " "), (2, 90, "Kyoto")]);
+    let a_jpg = jpeg_with(Some(&icc), Some(&city), None, Some(&exif_artist("Some One")));
+    let a_jxl = run(&cjxl, &["-", "-", "-j", "0", "-d", "1", "-e", "3"], &a_jpg);
+    // Outputs of `convert src/Trip src/pack.zip --out out`: out/Trip/a.jxl, out/Pics/p1.jxl.
+    std::fs::create_dir_all(src.join("Trip")).unwrap();
+    std::fs::write(src.join("Trip").join("a.jpg"), &a_jpg).unwrap();
+    {
+        let f = std::fs::File::create(src.join("pack.zip")).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("Pics/p1.jpg", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&a_jpg).unwrap();
+        z.finish().unwrap();
+    }
+    for d in ["Trip", "Pics"] {
+        std::fs::create_dir_all(out.join(d)).unwrap();
+    }
+    std::fs::write(out.join("Trip").join("a.jxl"), &a_jxl).unwrap();
+    std::fs::write(out.join("Pics").join("p1.jxl"), &a_jxl).unwrap();
+    let mut o = jxl_tool::repair::Options {
+        dry_run: true,
+        keep_icc: true,
+        iptc_to_xmp: true,
+        archives: true,
+        sources: None,
+        passwords: std::sync::Arc::new(jxl_tool::passwords::PasswordCtx::new(&[], &[])),
+        zip_encoding: "auto".into(),
+        bsdtar: None,
+    };
+    let s = jxl_tool::repair::run(&[out.clone()], &o, &mut |_| {});
+    assert_eq!((s.checked, s.no_original), (2, 2));
+
+    o.dry_run = false;
+    o.sources = Some(src.clone());
+    let mut events = Vec::new();
+    let s = jxl_tool::repair::run(&[out.clone()], &o, &mut |e| events.push(format!("{e:?}")));
+    assert_eq!((s.checked, s.fixed, s.no_original, s.errors), (2, 2, 0, 0), "{events:#?}");
+    assert_eq!((s.icc, s.iptc), (2, 2), "{events:#?}");
+    for (f, name) in [(out.join("Trip").join("a.jxl"), "a"), (out.join("Pics").join("p1.jxl"), "p1")] {
+        let b = std::fs::read(&f).unwrap();
+        assert_eq!(orig_icc(&djxl, &workdir("repair-sources-out"), &b, name), icc, "{}", f.display());
+        let x = String::from_utf8(jxlfile::xmp(&jxlfile::container::parse(&b).unwrap()).unwrap()).unwrap();
+        assert_eq!(jxl_tool::iptc::from_xmp(&x).unwrap(), city);
+    }
+    // The sources stay as they were.
+    assert_eq!(std::fs::read(src.join("Trip").join("a.jpg")).unwrap(), a_jpg);
     if std::env::var_os("JXLTOOL_KEEP_TEST").is_none() {
         let _ = std::fs::remove_dir_all(&dir);
     }

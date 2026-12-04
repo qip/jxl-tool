@@ -3,7 +3,7 @@
 How jxl-tool behaves in detail: archives, scheduling, disk access, metadata and the full option
 lists. For installing and everyday use, see the [README](../README.md).
 
-Programs: `jxl-tool-gui` (GUI) and `jxl-tool` (command line), on the same engine.
+Programs: `jxl-tool-gui` (GUI), `jxl-tool` (command line) and `jxl-repair`, all on the same engine.
 Archives are read **in memory**: nothing is extracted to disk before encoding, and each archive
 becomes a folder of `.jxl` files.
 
@@ -130,6 +130,19 @@ reports, the saved queue or JSON output.
 - **ICC in lossy outputs.** cjxl replaces a source's ICC profile with the nearest built-in color space when it encodes lossy. jxl-tool puts the source's exact profile back into the codestream header afterwards (the image data is not touched). Standard sRGB stays as cjxl's sRGB code, so ordinary photos decode the same everywhere. Note that djxl decodes a lossy file with an ICC profile to linear sRGB unless you ask for the original profile (`--color_space` / `--orig_icc_out`). Turn it off with "Keep the source ICC profile in lossy outputs" (Settings) or `--no-keep-icc`.
 - **XMP in lossy JPEG re-encodes.** cjxl `-j 0` keeps the Exif but drops the JPEG's XMP; jxl-tool adds it back as a plain `xml ` box. Lossless transcodes are left as they are (changing their XMP would break the JPEG rebuild).
 - **IPTC.** JPEG XL has no IPTC box. When a source's IPTC (Photoshop APP13 or TIFF tag) holds something its Exif/XMP doesn't, probe and convert log a warning naming the fields. With "Carry IPTC into XMP" (`--iptc-to-xmp`, off by default), the whole IIM block is stored base64 in the XMP as `jxliptc:IIM` (namespace `https://jxl-tool.invalid/ns/iptc/1.0/`). For lossless JPEG transcodes the IPTC is already inside the reconstruction data and comes back when converted back to JPEG.
+
+## Repairing files already converted: `jxl-repair`
+
+```
+jxl-repair [-n] [--archives] [--sources DIR] [--iptc-to-xmp] [--no-icc] [-v|-q] <FILE|FOLDER>...
+```
+Fixes `.jxl` files in place. File times (modified, accessed, created), attributes and the folder's modified time stay as they were.
+- Brotli-compressed Exif/XMP boxes (`brob`) become plain boxes, which ExifTool 12.x and most viewers read.
+- Lossy outputs of JPEGs get the JPEG's XMP back.
+- Lossy outputs get the original's ICC profile back (not sRGB).
+- With `--iptc-to-xmp`, IPTC not already in Exif/XMP goes into the XMP.
+
+Originals are found next to each file (`a.jxl` → `a.jpg`/`a.png`/…, `a.png.jxl` → `a.png`). If the outputs were written to another folder (`--out`), `--sources DIR` names the folder of originals that matches each given output folder: for `jxl-tool convert D:\Photos\Trip --out E:\Out`, run `jxl-repair E:\Out --sources D:\Photos`. With `--archives`, inside the archive an output folder was extracted from (`--password`, `--password-file`, saved passwords). `-n` shows what would change. Running it again changes nothing. Files whose original can't be found still get plain boxes.
 
 ## GUI
 

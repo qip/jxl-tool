@@ -16,6 +16,10 @@ name = "jxl-tool"
 path = "src/bin/jxl-tool.rs"
 
 [[bin]]
+name = "jxl-repair"
+path = "src/bin/jxl-repair.rs"
+
+[[bin]]
 name = "jxl-tool-gui"
 path = "src/bin/jxl-tool-gui.rs"
 required-features = ["gui"]

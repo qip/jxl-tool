@@ -23,6 +23,7 @@ pub mod passwords;
 pub mod pngtext;
 pub mod probe;
 pub mod process;
+pub mod repair;
 pub mod report;
 pub mod scan;
 pub mod source;

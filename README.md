@@ -46,7 +46,10 @@ GUI and command line, for Windows, Linux and macOS. It uses the official libjxl 
    | Linux, x86-64 | `jxl-tool-linux-x64.tar.gz` |
    | macOS, Apple silicon | `jxl-tool-macos-arm64.tar.gz` |
 
-   It contains two programs: `jxl-tool-gui` (the window) and `jxl-tool` (the command line).
+   It contains three programs:
+   - `jxl-tool-gui`: the window;
+   - `jxl-tool`: the command line;
+   - `jxl-repair`: fixes files converted earlier ([see below](#fixing-files-converted-earlier-jxl-repair)).
 
 2. **Get the JPEG XL encoder** (`cjxl` and `djxl`, from libjxl). jxl-tool looks for them next to
    its own programs first, then on your PATH.
@@ -272,6 +275,22 @@ Common `convert` options (`jxl-tool convert --help` lists them all):
 The exit code is 0 when everything converted, 1 if some files failed, and 2 on errors.
 `jxl-tool config path` shows where the settings file is.
 
+## Fixing files converted earlier: jxl-repair
+
+Files made with plain cjxl, or with older versions of this tool, can have problems:
+- metadata that many programs can't read (Brotli-compressed metadata boxes);
+- lossy files without the JPEG's XMP;
+- lossy files without the original's exact color profile.
+
+`jxl-repair` fixes them in place and keeps their file dates. It needs the originals:
+
+```sh
+jxl-repair D:\Photos                          # originals next to the .jxl files
+jxl-repair E:\Out --sources D:\Photos         # outputs were written to another folder
+jxl-repair --archives D:\Comics               # originals in the archives the folders came from
+jxl-repair -n D:\Photos                       # only show what would change
+```
+
 ## FAQ
 
 **Can I get my JPEGs back?**
@@ -310,7 +329,7 @@ You need Rust (stable). RAR support also needs a C++ compiler: MSVC Build Tools 
 on Linux, or Xcode's command-line tools on macOS.
 
 ```sh
-cargo build --release                                              # jxl-tool and jxl-tool-gui
+cargo build --release                                              # jxl-tool, jxl-repair, jxl-tool-gui
 cargo build --release --no-default-features --features rar --bins  # command-line tools only, no GUI libraries
 cargo test                                                         # end-to-end tests need cjxl/djxl on PATH
 ```

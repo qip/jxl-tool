@@ -66,7 +66,7 @@ jobs:
       - name: Build CLI only
         run: cargo build --release --locked --no-default-features --features rar --bins
 
-      # Everything: jxl-tool and jxl-tool-gui.
+      # Everything: jxl-tool, jxl-repair and jxl-tool-gui.
       - name: Build CLI and GUI
         run: cargo build --release --locked --bins
 
@@ -81,7 +81,7 @@ jobs:
         run: |
           out="jxl-tool-${{ matrix.name }}"
           mkdir -p "$out"
-          for b in jxl-tool jxl-tool-gui; do
+          for b in jxl-tool jxl-tool-gui jxl-repair; do
             cp "target/release/$b${{ matrix.exe }}" "$out/"
           done
           cp README.md LICENSE "$out/"
