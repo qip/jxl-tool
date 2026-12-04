@@ -1,0 +1,89 @@
+[package]
+name = "jxl-tool"
+version = "0.1.0"
+edition = "2024"
+description = "Batch JPEG XL converter for files, folders and archives (GUI + CLI) built on cjxl"
+license = "MIT"
+default-run = "jxl-tool"
+
+[features]
+default = ["gui", "rar"]
+gui = ["dep:eframe", "dep:egui", "dep:egui_extras", "dep:rfd", "dep:winit"]
+rar = ["dep:unrar", "dep:unrar_sys"]
+
+[[bin]]
+name = "jxl-tool"
+path = "src/bin/jxl-tool.rs"
+
+[[bin]]
+name = "jxl-tool-gui"
+path = "src/bin/jxl-tool-gui.rs"
+required-features = ["gui"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+brotli = "9.1.3"
+chardetng = "1.0.0"
+chrono = "0.4.45"
+clap = { version = "4.6.10", features = ["derive"] }
+crossbeam-channel = "0.5.17"
+directories = "6.0.0"
+encoding_rs = "0.8.44"
+filetime = "0.2.30"
+flate2 = "1.1.11"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "tiff", "webp", "tga", "qoi", "pnm", "png", "gif", "jpeg"] }
+indicatif = "0.18.6"
+interprocess = "2.4.11"
+parking_lot = "0.13.0"
+png = "0.18.1"
+rand = "0.10.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sevenz-rust2 = { version = "0.27.0", features = ["deflate", "zstd"] }
+tar = "0.4.46"
+thiserror = "2.0.21"
+tiff = "0.11.3"
+toml = "1.2.3"
+trash = "5.4.0"
+walkdir = "2.5.1"
+zip = { version = "9.9.0", features = ["aes-crypto"] }
+
+unrar = { version = "0.5.8", optional = true }
+# The raw UnRAR API, only for full-precision entry times (the unrar crate exposes the DOS time).
+unrar_sys = { version = "0.5.8", optional = true }
+eframe = { version = "0.38.0", optional = true, default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "accesskit"] }
+# Only to bundle egui's emoji/icon fonts: the toolbar symbols then render on systems without a
+# symbol font (minimal Linux installs); eframe doesn't expose this feature itself.
+egui = { version = "0.38.0", optional = true, default-features = false, features = ["monochrome_emoji_fonts"] }
+winit = { version = "0.30", optional = true }
+egui_extras = { version = "0.38.0", optional = true }
+rfd = { version = "0.18.0", optional = true }
+crc32fast = "1.5.6"
+num_cpus = "1.17.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Globalization",
+    "Win32_System_Memory",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

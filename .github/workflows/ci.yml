@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # libjxl release used for the tests (Windows / Linux; macOS uses Homebrew's jpeg-xl).
+  LIBJXL_VERSION: v0.13.0
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64, exe: .exe }
+          - { os: ubuntu-latest, name: linux-x64, exe: "" }
+          - { os: macos-latest, name: macos-arm64, exe: "" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # cjxl / djxl (and bsdtar) for the end-to-end tests.
+      - name: Install cjxl/djxl (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:LIBJXL_VERSION -R libjxl/libjxl -p jxl-x64-windows-static.zip -D "$env:RUNNER_TEMP"
+          Expand-Archive "$env:RUNNER_TEMP\jxl-x64-windows-static.zip" "$env:RUNNER_TEMP\libjxl"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP\libjxl" -Recurse -Filter cjxl.exe | Select-Object -First 1).DirectoryName
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Install cjxl/djxl and bsdtar (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lzip libarchive-tools
+          gh release download "$LIBJXL_VERSION" -R libjxl/libjxl -p jxl-linux-x86_64-static.tar.lz -D "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/libjxl"
+          tar --lzip -xf "$RUNNER_TEMP/jxl-linux-x86_64-static.tar.lz" -C "$RUNNER_TEMP/libjxl"
+          dirname "$(find "$RUNNER_TEMP/libjxl" -name cjxl -type f | head -n1)" >> "$GITHUB_PATH"
+      - name: Install cjxl/djxl (macOS)
+        if: runner.os == 'macOS'
+        run: brew install jpeg-xl
+
+      - name: Tool versions
+        shell: bash
+        run: |
+          cjxl --version || true
+          rustc --version
+
+      # The command-line tools alone, without the GUI libraries (headless machines).
+      - name: Build CLI only
+        run: cargo build --release --locked --no-default-features --features rar --bins
+
+      # Everything: jxl-tool and jxl-tool-gui.
+      - name: Build CLI and GUI
+        run: cargo build --release --locked --bins
+
+      - name: Test
+        shell: bash
+        run: |
+          export JXL_TOOL_CONFIG_DIR="$RUNNER_TEMP/jxl-tool-config"
+          cargo test --release --locked
+
+      - name: Package
+        shell: bash
+        run: |
+          out="jxl-tool-${{ matrix.name }}"
+          mkdir -p "$out"
+          for b in jxl-tool jxl-tool-gui; do
+            cp "target/release/$b${{ matrix.exe }}" "$out/"
+          done
+          cp README.md LICENSE "$out/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "$out.zip" "$out" > /dev/null
+          else
+            tar -czf "$out.tar.gz" "$out"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jxl-tool-${{ matrix.name }}
+          path: jxl-tool-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  # A tag `vX.Y.Z` publishes the packages as a GitHub release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/* -R "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes
